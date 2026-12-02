@@ -2,7 +2,7 @@ using Dawiny.BuildingBlocks.Common;
 
 namespace Identity.Domain.Entities;
 
-public class UserAddress : BaseEntity
+public class UserAddress : BaseEntity, ISoftDeletable
 {
     public Guid UserId { get; private set; }
     public string FormattedAddress { get; private set; } = string.Empty;
@@ -14,6 +14,8 @@ public class UserAddress : BaseEntity
     public string Street { get; private set; } = string.Empty;
     public string? Notes { get; private set; }
     public bool IsDefault { get; private set; }
+    public bool IsDeleted { get; private set; }
+    public DateTime? DeletedAt { get; private set; }
 
     public User User { get; private set; } = null!;
 
@@ -70,6 +72,17 @@ public class UserAddress : BaseEntity
     public void SetDefault(bool isDefault)
     {
         IsDefault = isDefault;
+        Touch();
+    }
+
+    public void SoftDelete()
+    {
+        if (IsDeleted)
+            return;
+
+        IsDeleted = true;
+        DeletedAt = DateTime.UtcNow;
+        IsDefault = false;
         Touch();
     }
 }

@@ -17,9 +17,19 @@ public sealed class UserConfiguration : IEntityTypeConfiguration<User>
         builder.Property(x => x.GoogleId).HasMaxLength(128);
         builder.Property(x => x.AvatarUrl).HasMaxLength(500);
 
-        builder.HasIndex(x => x.Email).IsUnique();
-        builder.HasIndex(x => x.PhoneNumber).IsUnique().HasFilter("[PhoneNumber] IS NOT NULL");
-        builder.HasIndex(x => x.GoogleId).IsUnique().HasFilter("[GoogleId] IS NOT NULL");
+        builder.HasQueryFilter(x => !x.IsDeleted);
+
+        builder.HasIndex(x => x.Email)
+            .IsUnique()
+            .HasFilter("[IsDeleted] = 0");
+
+        builder.HasIndex(x => x.PhoneNumber)
+            .IsUnique()
+            .HasFilter("[PhoneNumber] IS NOT NULL AND [IsDeleted] = 0");
+
+        builder.HasIndex(x => x.GoogleId)
+            .IsUnique()
+            .HasFilter("[GoogleId] IS NOT NULL AND [IsDeleted] = 0");
     }
 }
 
@@ -37,6 +47,8 @@ public sealed class UserAddressConfiguration : IEntityTypeConfiguration<UserAddr
         builder.Property(x => x.Street).HasMaxLength(150).IsRequired();
         builder.Property(x => x.Notes).HasMaxLength(300);
 
+        builder.HasQueryFilter(x => !x.IsDeleted && !x.User.IsDeleted);
+
         builder.HasOne(x => x.User)
             .WithMany(u => u.Addresses)
             .HasForeignKey(x => x.UserId)
@@ -53,6 +65,8 @@ public sealed class RefreshTokenConfiguration : IEntityTypeConfiguration<Refresh
 
         builder.Property(x => x.Token).HasMaxLength(500).IsRequired();
         builder.HasIndex(x => x.Token).IsUnique();
+
+        builder.HasQueryFilter(x => !x.User.IsDeleted);
 
         builder.HasOne(x => x.User)
             .WithMany(u => u.RefreshTokens)

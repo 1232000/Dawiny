@@ -89,7 +89,7 @@ public sealed class ProfileService(
         if (user is null || !user.IsActive)
             return Result.Failure(Error.NotFound("Profile.NotFound", "User not found."));
 
-        user.Deactivate();
+        user.SoftDelete();
         await refreshTokenRepository.RevokeAllForUserAsync(user.Id, ct);
         await unitOfWork.SaveChangesAsync(ct);
 
