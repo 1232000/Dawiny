@@ -1,3 +1,4 @@
+using Asp.Versioning;
 using Identity.API.Extensions;
 using Identity.Application.Features.Profile.DTOs;
 using Identity.Application.Features.Profile.Services;
@@ -7,8 +8,9 @@ using Microsoft.AspNetCore.Mvc;
 namespace Identity.API.Controllers;
 
 [ApiController]
+[ApiVersion(1.0)]
 [Authorize]
-[Route("api/v1/profile")]
+[Route("api/v{version:apiVersion}/profile")]
 public sealed class ProfileController(IProfileService profileService) : ControllerBase
 {
     [HttpGet]

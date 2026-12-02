@@ -1,3 +1,4 @@
+using Asp.Versioning;
 using FluentValidation;
 using Identity.API.Extensions;
 using Identity.Application.Features.Auth.DTOs;
@@ -8,7 +9,8 @@ using Microsoft.AspNetCore.Mvc;
 namespace Identity.API.Controllers;
 
 [ApiController]
-[Route("api/v1/auth")]
+[ApiVersion(1.0)]
+[Route("api/v{version:apiVersion}/auth")]
 public sealed class AuthController(IAuthService authService) : ControllerBase
 {
     [HttpPost("register")]

@@ -1,3 +1,4 @@
+using Asp.Versioning;
 using Identity.API.Extensions;
 using Identity.Application.Features.Addresses.DTOs;
 using Identity.Application.Features.Addresses.Services;
@@ -7,8 +8,9 @@ using Microsoft.AspNetCore.Mvc;
 namespace Identity.API.Controllers;
 
 [ApiController]
+[ApiVersion(1.0)]
 [Authorize]
-[Route("api/v1/addresses")]
+[Route("api/v{version:apiVersion}/addresses")]
 public sealed class AddressesController(IAddressService addressService) : ControllerBase
 {
     [HttpGet]
