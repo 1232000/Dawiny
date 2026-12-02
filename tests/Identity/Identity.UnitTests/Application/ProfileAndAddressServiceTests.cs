@@ -1,3 +1,5 @@
+using Dawiny.BuildingBlocks.Auditing;
+using Dawiny.BuildingBlocks.Pagination;
 using FluentAssertions;
 using Identity.Application.Abstractions;
 using Identity.Application.Features.Addresses.DTOs;
@@ -189,5 +191,23 @@ public sealed class ProfileAndAddressServiceTests
         result.IsSuccess.Should().BeTrue();
         _addrRepo.Received(1).Remove(first);
         second.IsDefault.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task GetAuditLogsAsync_ShouldClampPaginationAndMapDtos()
+    {
+        var userId = Guid.NewGuid();
+        var log = AuditLog.Create(userId, "sara@dawiny.com", "User", userId.ToString(), "Updated", null, "{}", "[]", "127.0.0.1");
+        _auditRepo.GetByUserIdAsync(userId, 1, 100, Arg.Any<CancellationToken>())
+            .Returns(new PagedList<AuditLog>(new[] { log }, 1, 100, 1));
+
+        var sut = CreateProfileSut();
+
+        var result = await sut.GetAuditLogsAsync(userId, pageNumber: -5, pageSize: 500);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.PageNumber.Should().Be(1);
+        result.Value.PageSize.Should().Be(100);
+        result.Value.Items.Should().ContainSingle(x => x.Id == log.Id && x.Action == "Updated");
     }
 }

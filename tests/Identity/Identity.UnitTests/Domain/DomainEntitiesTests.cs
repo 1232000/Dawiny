@@ -1,3 +1,4 @@
+using Dawiny.BuildingBlocks.Auditing;
 using FluentAssertions;
 using Identity.Domain.Entities;
 using Xunit;
@@ -68,5 +69,39 @@ public sealed class DomainEntitiesTests
 
         token.IsActive.Should().BeFalse();
         token.RevokedAt.Should().NotBeNull();
+    }
+
+    [Fact]
+    public void User_ClearAvatar_ShouldResetAvatarUrl()
+    {
+        var user = User.Create("Sara", "sara@dawiny.com", null, "hash");
+        user.SetAvatar("/avatars/pic.png");
+
+        user.ClearAvatar();
+
+        user.AvatarUrl.Should().BeNull();
+    }
+
+    [Fact]
+    public void AuditLog_Create_ShouldPopulateFields()
+    {
+        var userId = Guid.NewGuid();
+        var log = AuditLog.Create(
+            userId,
+            "sara@dawiny.com",
+            "User",
+            userId.ToString(),
+            "Updated",
+            "{\"FullName\":\"Old\"}",
+            "{\"FullName\":\"New\"}",
+            "[\"FullName\"]",
+            "127.0.0.1");
+
+        log.Id.Should().NotBeEmpty();
+        log.UserId.Should().Be(userId);
+        log.UserEmail.Should().Be("sara@dawiny.com");
+        log.EntityName.Should().Be("User");
+        log.Action.Should().Be("Updated");
+        log.IpAddress.Should().Be("127.0.0.1");
     }
 }
