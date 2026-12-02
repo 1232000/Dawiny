@@ -6,7 +6,8 @@ namespace Identity.API.Middleware;
 
 public sealed class GlobalExceptionMiddleware(
     RequestDelegate next,
-    ILogger<GlobalExceptionMiddleware> logger)
+    ILogger<GlobalExceptionMiddleware> logger,
+    IHostEnvironment environment)
 {
     public async Task InvokeAsync(HttpContext context)
     {
@@ -22,11 +23,15 @@ public sealed class GlobalExceptionMiddleware(
         catch (Exception ex)
         {
             logger.LogError(ex, "Unhandled exception occurred.");
+            var detail = environment.IsDevelopment()
+                ? ex.InnerException?.Message ?? ex.Message
+                : "An unexpected error occurred.";
+
             await WriteProblemAsync(
                 context,
                 HttpStatusCode.InternalServerError,
                 "Server.Error",
-                "An unexpected error occurred.");
+                detail);
         }
     }
 
