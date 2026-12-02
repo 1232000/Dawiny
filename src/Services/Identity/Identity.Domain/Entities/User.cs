@@ -1,3 +1,4 @@
+using Dawiny.BuildingBlocks.Auditing;
 using Dawiny.BuildingBlocks.Common;
 
 namespace Identity.Domain.Entities;
@@ -7,7 +8,10 @@ public class User : BaseEntity, ISoftDeletable
     public string FullName { get; private set; } = string.Empty;
     public string Email { get; private set; } = string.Empty;
     public string? PhoneNumber { get; private set; }
+
+    [AuditIgnore]
     public string? PasswordHash { get; private set; }
+
     public string? GoogleId { get; private set; }
     public string? AvatarUrl { get; private set; }
     public bool IsActive { get; private set; } = true;
@@ -60,6 +64,12 @@ public class User : BaseEntity, ISoftDeletable
     public void SetAvatar(string avatarUrl)
     {
         AvatarUrl = avatarUrl;
+        Touch();
+    }
+
+    public void ClearAvatar()
+    {
+        AvatarUrl = null;
         Touch();
     }
 

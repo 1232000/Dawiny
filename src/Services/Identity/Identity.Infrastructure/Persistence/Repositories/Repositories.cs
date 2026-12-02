@@ -1,3 +1,5 @@
+using Dawiny.BuildingBlocks.Auditing;
+using Dawiny.BuildingBlocks.Pagination;
 using Identity.Application.Abstractions;
 using Identity.Domain.Entities;
 using Identity.Domain.Enums;
@@ -99,4 +101,27 @@ public sealed class OtpRepository(IdentityDbContext db) : IOtpRepository
 
     public async Task AddAsync(OtpVerification otp, CancellationToken ct = default)
         => await db.OtpVerifications.AddAsync(otp, ct);
+}
+
+public sealed class AuditLogRepository(IdentityDbContext db) : IAuditLogRepository
+{
+    public async Task<PagedList<AuditLog>> GetByUserIdAsync(
+        Guid userId,
+        int pageNumber,
+        int pageSize,
+        CancellationToken ct = default)
+    {
+        var userIdText = userId.ToString();
+        var query = db.AuditLogs
+            .Where(x => x.UserId == userId || (x.EntityName == nameof(User) && x.EntityId == userIdText))
+            .OrderByDescending(x => x.Timestamp);
+
+        var totalCount = await query.CountAsync(ct);
+        var items = await query
+            .Skip((pageNumber - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync(ct);
+
+        return new PagedList<AuditLog>(items, pageNumber, pageSize, totalCount);
+    }
 }

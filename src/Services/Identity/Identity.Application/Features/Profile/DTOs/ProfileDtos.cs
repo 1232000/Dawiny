@@ -18,3 +18,14 @@ public sealed record ChangePasswordRequest(
     string ConfirmPassword);
 
 public sealed record AvatarResponse(string AvatarUrl);
+
+public sealed record AuditLogDto(
+    Guid Id,
+    string EntityName,
+    string EntityId,
+    string Action,
+    string? OldValues,
+    string? NewValues,
+    string? ChangedColumns,
+    string? IpAddress,
+    DateTime Timestamp);

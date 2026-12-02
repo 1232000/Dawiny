@@ -1,3 +1,4 @@
+using Dawiny.BuildingBlocks.Auditing;
 using Identity.Application.Abstractions;
 using Identity.Infrastructure.Authentication;
 using Identity.Infrastructure.Persistence;
@@ -16,6 +17,8 @@ public static class DependencyInjection
         IConfiguration configuration)
     {
         services.Configure<JwtOptions>(configuration.GetSection(JwtOptions.SectionName));
+        services.AddHttpContextAccessor();
+        services.AddScoped<ICurrentUserService, HttpCurrentUserService>();
 
         services.AddDbContext<IdentityDbContext>(options =>
             options.UseSqlServer(configuration.GetConnectionString("IdentityDb")));
@@ -25,6 +28,7 @@ public static class DependencyInjection
         services.AddScoped<IAddressRepository, AddressRepository>();
         services.AddScoped<IRefreshTokenRepository, RefreshTokenRepository>();
         services.AddScoped<IOtpRepository, OtpRepository>();
+        services.AddScoped<IAuditLogRepository, AuditLogRepository>();
 
         services.AddSingleton<IJwtProvider, JwtProvider>();
         services.AddSingleton<IPasswordHasher, PasswordHasherService>();

@@ -14,10 +14,14 @@ public sealed class ProfileAndAddressServiceTests
 {
     private readonly IUserRepository _userRepo = Substitute.For<IUserRepository>();
     private readonly IRefreshTokenRepository _refreshRepo = Substitute.For<IRefreshTokenRepository>();
+    private readonly IAuditLogRepository _auditRepo = Substitute.For<IAuditLogRepository>();
     private readonly IFileStorageService _storage = Substitute.For<IFileStorageService>();
     private readonly IPasswordHasher _hasher = Substitute.For<IPasswordHasher>();
     private readonly IAddressRepository _addrRepo = Substitute.For<IAddressRepository>();
     private readonly IUnitOfWork _uow = Substitute.For<IUnitOfWork>();
+
+    private ProfileService CreateProfileSut()
+        => new(_userRepo, _refreshRepo, _auditRepo, _storage, _hasher, _uow);
 
     [Fact]
     public async Task UpdateProfileAsync_WhenPhoneTakenByAnotherUser_ShouldReturnConflict()
@@ -26,7 +30,7 @@ public sealed class ProfileAndAddressServiceTests
         _userRepo.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
         _userRepo.ExistsByPhoneAsync("+201000000002", Arg.Any<CancellationToken>()).Returns(true);
 
-        var sut = new ProfileService(_userRepo, _refreshRepo, _storage, _hasher, _uow);
+        var sut = CreateProfileSut();
 
         var result = await sut.UpdateProfileAsync(user.Id, new UpdateProfileRequest("Sara Updated", "+201000000002"));
 
@@ -42,7 +46,7 @@ public sealed class ProfileAndAddressServiceTests
         _userRepo.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
         _hasher.Verify("wrong-current", "current-hash").Returns(false);
 
-        var sut = new ProfileService(_userRepo, _refreshRepo, _storage, _hasher, _uow);
+        var sut = CreateProfileSut();
 
         var result = await sut.ChangePasswordAsync(user.Id, new ChangePasswordRequest("wrong-current", "NewPass@123", "NewPass@123"));
 
@@ -58,7 +62,7 @@ public sealed class ProfileAndAddressServiceTests
         _hasher.Verify("OldPass@123", "current-hash").Returns(true);
         _hasher.Hash("NewPass@123").Returns("new-hash");
 
-        var sut = new ProfileService(_userRepo, _refreshRepo, _storage, _hasher, _uow);
+        var sut = CreateProfileSut();
 
         var result = await sut.ChangePasswordAsync(user.Id, new ChangePasswordRequest("OldPass@123", "NewPass@123", "NewPass@123"));
 
@@ -71,11 +75,12 @@ public sealed class ProfileAndAddressServiceTests
     public async Task UploadAvatarAsync_ShouldSaveFileAndUpdateAvatarUrl()
     {
         var user = User.Create("Sara", "sara@dawiny.com", null, "hash");
+        user.SetAvatar("/avatars/old.png");
         _userRepo.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
         _storage.SaveAvatarAsync(user.Id, Arg.Any<Stream>(), "pic.png", Arg.Any<CancellationToken>())
             .Returns("/avatars/pic.png");
 
-        var sut = new ProfileService(_userRepo, _refreshRepo, _storage, _hasher, _uow);
+        var sut = CreateProfileSut();
 
         using var ms = new MemoryStream([1, 2, 3]);
         var result = await sut.UploadAvatarAsync(user.Id, ms, "pic.png");
@@ -83,6 +88,38 @@ public sealed class ProfileAndAddressServiceTests
         result.IsSuccess.Should().BeTrue();
         result.Value.AvatarUrl.Should().Be("/avatars/pic.png");
         user.AvatarUrl.Should().Be("/avatars/pic.png");
+        await _storage.Received(1).DeleteAvatarAsync("/avatars/old.png", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task DeleteAvatarAsync_WhenUserHasAvatar_ShouldClearAndDeleteFile()
+    {
+        var user = User.Create("Sara", "sara@dawiny.com", null, "hash");
+        user.SetAvatar("/avatars/me.png");
+        _userRepo.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+
+        var sut = CreateProfileSut();
+
+        var result = await sut.DeleteAvatarAsync(user.Id);
+
+        result.IsSuccess.Should().BeTrue();
+        user.AvatarUrl.Should().BeNull();
+        await _uow.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _storage.Received(1).DeleteAvatarAsync("/avatars/me.png", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task DeleteAvatarAsync_WhenNoAvatarSet_ShouldSucceedWithoutDeletingFile()
+    {
+        var user = User.Create("Sara", "sara@dawiny.com", null, "hash");
+        _userRepo.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+
+        var sut = CreateProfileSut();
+
+        var result = await sut.DeleteAvatarAsync(user.Id);
+
+        result.IsSuccess.Should().BeTrue();
+        await _storage.DidNotReceive().DeleteAvatarAsync(Arg.Any<string?>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -91,7 +128,7 @@ public sealed class ProfileAndAddressServiceTests
         var user = User.Create("Sara", "sara@dawiny.com", null, "hash");
         _userRepo.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
 
-        var sut = new ProfileService(_userRepo, _refreshRepo, _storage, _hasher, _uow);
+        var sut = CreateProfileSut();
 
         var result = await sut.DeleteProfileAsync(user.Id);
 

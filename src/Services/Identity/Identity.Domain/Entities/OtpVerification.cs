@@ -1,3 +1,4 @@
+using Dawiny.BuildingBlocks.Auditing;
 using Dawiny.BuildingBlocks.Common;
 using Identity.Domain.Enums;
 
@@ -7,10 +8,15 @@ public class OtpVerification : BaseEntity
 {
     public Guid? UserId { get; private set; }
     public string Target { get; private set; } = string.Empty;
+
+    [AuditIgnore]
     public string CodeHash { get; private set; } = string.Empty;
+
     public OtpPurpose Purpose { get; private set; }
     public DateTime ExpiresAt { get; private set; }
     public DateTime? VerifiedAt { get; private set; }
+
+    [AuditIgnore]
     public string? ResetTokenHash { get; private set; }
     public bool IsUsed { get; private set; }
     public int AttemptsCount { get; private set; }

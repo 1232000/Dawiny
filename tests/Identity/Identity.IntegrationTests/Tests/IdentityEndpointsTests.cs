@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using Dawiny.BuildingBlocks.Pagination;
 using FluentAssertions;
 using Identity.Application.Features.Addresses.DTOs;
 using Identity.Application.Features.Auth.DTOs;
@@ -170,6 +171,36 @@ public sealed class IdentityEndpointsTests : IClassFixture<IdentityApiFactory>
         avatarRes.StatusCode.Should().Be(HttpStatusCode.OK);
         var avatar = (await avatarRes.Content.ReadFromJsonAsync<AvatarResponse>())!;
         avatar.AvatarUrl.Should().StartWith($"/avatars/{auth.User.Id}/");
+
+        // Delete avatar clears AvatarUrl
+        var deleteAvatarRes = await SendAuthedAsync(HttpMethod.Delete, "/api/v1/profile/avatar", auth.AccessToken);
+        deleteAvatarRes.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var profileAfterDelete = await SendAuthedAsync(HttpMethod.Get, "/api/v1/profile", auth.AccessToken);
+        (await profileAfterDelete.Content.ReadFromJsonAsync<ProfileDto>())!.AvatarUrl.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task AuditLogs_ShouldRecordEntityChanges_AndExcludeSensitiveProperties()
+    {
+        var auth = await RegisterUserAsync();
+
+        var updateRes = await SendAuthedAsync(
+            HttpMethod.Put,
+            "/api/v1/profile",
+            auth.AccessToken,
+            new UpdateProfileRequest("Sara Audited", null));
+        updateRes.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var logsRes = await SendAuthedAsync(HttpMethod.Get, "/api/v1/profile/audit-logs?pageNumber=1&pageSize=20", auth.AccessToken);
+        logsRes.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var page = (await logsRes.Content.ReadFromJsonAsync<PagedList<AuditLogDto>>())!;
+        page.Items.Should().Contain(l => l.EntityName == "User" && l.Action == "Created");
+        page.Items.Should().Contain(l => l.EntityName == "User" && l.Action == "Updated" && l.NewValues!.Contains("Sara Audited"));
+        page.Items.Should().OnlyContain(l =>
+            (l.NewValues == null || !l.NewValues.Contains("PasswordHash")) &&
+            (l.OldValues == null || !l.OldValues.Contains("PasswordHash")));
     }
 
     [Fact]

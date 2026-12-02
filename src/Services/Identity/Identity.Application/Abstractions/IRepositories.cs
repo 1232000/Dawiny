@@ -1,3 +1,5 @@
+using Dawiny.BuildingBlocks.Auditing;
+using Dawiny.BuildingBlocks.Pagination;
 using Identity.Domain.Entities;
 using Identity.Domain.Enums;
 
@@ -35,6 +37,11 @@ public interface IOtpRepository
     Task<OtpVerification?> GetLatestActiveAsync(string target, OtpPurpose purpose, CancellationToken ct = default);
     Task<OtpVerification?> GetByResetTokenHashAsync(string resetTokenHash, CancellationToken ct = default);
     Task AddAsync(OtpVerification otp, CancellationToken ct = default);
+}
+
+public interface IAuditLogRepository
+{
+    Task<PagedList<AuditLog>> GetByUserIdAsync(Guid userId, int pageNumber, int pageSize, CancellationToken ct = default);
 }
 
 public interface IUnitOfWork

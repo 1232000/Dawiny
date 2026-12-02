@@ -1,3 +1,4 @@
+using Dawiny.BuildingBlocks.Auditing;
 using Dawiny.BuildingBlocks.Common;
 
 namespace Identity.Domain.Entities;
@@ -5,6 +6,8 @@ namespace Identity.Domain.Entities;
 public class RefreshToken : BaseEntity
 {
     public Guid UserId { get; private set; }
+
+    [AuditIgnore]
     public string Token { get; private set; } = string.Empty;
     public DateTime ExpiresAt { get; private set; }
     public DateTime? RevokedAt { get; private set; }

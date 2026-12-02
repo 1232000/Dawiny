@@ -45,6 +45,23 @@ public sealed class ProfileController(IProfileService profileService) : Controll
         return result.ToActionResult();
     }
 
+    [HttpDelete("avatar")]
+    public async Task<IActionResult> DeleteAvatar(CancellationToken ct)
+    {
+        var result = await profileService.DeleteAvatarAsync(User.GetUserId(), ct);
+        return result.ToActionResult();
+    }
+
+    [HttpGet("audit-logs")]
+    public async Task<IActionResult> GetAuditLogs(
+        [FromQuery] int pageNumber = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken ct = default)
+    {
+        var result = await profileService.GetAuditLogsAsync(User.GetUserId(), pageNumber, pageSize, ct);
+        return result.ToActionResult();
+    }
+
     [HttpDelete]
     public async Task<IActionResult> DeleteProfile(CancellationToken ct)
     {
