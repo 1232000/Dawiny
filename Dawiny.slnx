@@ -9,4 +9,10 @@
     <Project Path="src/Services/Identity/Identity.Domain/Identity.Domain.csproj" />
     <Project Path="src/Services/Identity/Identity.Infrastructure/Identity.Infrastructure.csproj" />
   </Folder>
+  <Folder Name="/Tests/" />
+  <Folder Name="/Tests/Identity/">
+    <Project Path="tests/Identity/Identity.ArchitectureTests/Identity.ArchitectureTests.csproj" />
+    <Project Path="tests/Identity/Identity.IntegrationTests/Identity.IntegrationTests.csproj" />
+    <Project Path="tests/Identity/Identity.UnitTests/Identity.UnitTests.csproj" />
+  </Folder>
 </Solution>
