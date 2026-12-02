@@ -2,6 +2,7 @@ using FluentAssertions;
 using Identity.Application.Abstractions;
 using Identity.Application.Features.Addresses.DTOs;
 using Identity.Application.Features.Addresses.Services;
+using Identity.Application.Features.Profile.DTOs;
 using Identity.Application.Features.Profile.Services;
 using Identity.Domain.Entities;
 using NSubstitute;
@@ -11,38 +12,103 @@ namespace Identity.UnitTests.Application;
 
 public sealed class ProfileAndAddressServiceTests
 {
+    private readonly IUserRepository _userRepo = Substitute.For<IUserRepository>();
+    private readonly IRefreshTokenRepository _refreshRepo = Substitute.For<IRefreshTokenRepository>();
+    private readonly IFileStorageService _storage = Substitute.For<IFileStorageService>();
+    private readonly IPasswordHasher _hasher = Substitute.For<IPasswordHasher>();
+    private readonly IAddressRepository _addrRepo = Substitute.For<IAddressRepository>();
+    private readonly IUnitOfWork _uow = Substitute.For<IUnitOfWork>();
+
+    [Fact]
+    public async Task UpdateProfileAsync_WhenPhoneTakenByAnotherUser_ShouldReturnConflict()
+    {
+        var user = User.Create("Sara", "sara@dawiny.com", "+201000000001", "hash");
+        _userRepo.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        _userRepo.ExistsByPhoneAsync("+201000000002", Arg.Any<CancellationToken>()).Returns(true);
+
+        var sut = new ProfileService(_userRepo, _refreshRepo, _storage, _hasher, _uow);
+
+        var result = await sut.UpdateProfileAsync(user.Id, new UpdateProfileRequest("Sara Updated", "+201000000002"));
+
+        result.IsFailure.Should().BeTrue();
+        result.Error.Code.Should().Be("Profile.PhoneExists");
+        result.Error.StatusCode.Should().Be(409);
+    }
+
+    [Fact]
+    public async Task ChangePasswordAsync_WhenCurrentPasswordWrong_ShouldFail()
+    {
+        var user = User.Create("Sara", "sara@dawiny.com", null, "current-hash");
+        _userRepo.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        _hasher.Verify("wrong-current", "current-hash").Returns(false);
+
+        var sut = new ProfileService(_userRepo, _refreshRepo, _storage, _hasher, _uow);
+
+        var result = await sut.ChangePasswordAsync(user.Id, new ChangePasswordRequest("wrong-current", "NewPass@123", "NewPass@123"));
+
+        result.IsFailure.Should().BeTrue();
+        result.Error.Code.Should().Be("Profile.WrongPassword");
+    }
+
+    [Fact]
+    public async Task ChangePasswordAsync_WhenValid_ShouldUpdateHashAndRevokeTokens()
+    {
+        var user = User.Create("Sara", "sara@dawiny.com", null, "current-hash");
+        _userRepo.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        _hasher.Verify("OldPass@123", "current-hash").Returns(true);
+        _hasher.Hash("NewPass@123").Returns("new-hash");
+
+        var sut = new ProfileService(_userRepo, _refreshRepo, _storage, _hasher, _uow);
+
+        var result = await sut.ChangePasswordAsync(user.Id, new ChangePasswordRequest("OldPass@123", "NewPass@123", "NewPass@123"));
+
+        result.IsSuccess.Should().BeTrue();
+        user.PasswordHash.Should().Be("new-hash");
+        await _refreshRepo.Received(1).RevokeAllForUserAsync(user.Id, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task UploadAvatarAsync_ShouldSaveFileAndUpdateAvatarUrl()
+    {
+        var user = User.Create("Sara", "sara@dawiny.com", null, "hash");
+        _userRepo.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        _storage.SaveAvatarAsync(user.Id, Arg.Any<Stream>(), "pic.png", Arg.Any<CancellationToken>())
+            .Returns("/avatars/pic.png");
+
+        var sut = new ProfileService(_userRepo, _refreshRepo, _storage, _hasher, _uow);
+
+        using var ms = new MemoryStream([1, 2, 3]);
+        var result = await sut.UploadAvatarAsync(user.Id, ms, "pic.png");
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.AvatarUrl.Should().Be("/avatars/pic.png");
+        user.AvatarUrl.Should().Be("/avatars/pic.png");
+    }
+
     [Fact]
     public async Task DeleteProfileAsync_ShouldSoftDeleteUserAndRevokeRefreshTokens()
     {
-        var userRepo = Substitute.For<IUserRepository>();
-        var refreshRepo = Substitute.For<IRefreshTokenRepository>();
-        var storage = Substitute.For<IFileStorageService>();
-        var hasher = Substitute.For<IPasswordHasher>();
-        var uow = Substitute.For<IUnitOfWork>();
-
         var user = User.Create("Sara", "sara@dawiny.com", null, "hash");
-        userRepo.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        _userRepo.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
 
-        var sut = new ProfileService(userRepo, refreshRepo, storage, hasher, uow);
+        var sut = new ProfileService(_userRepo, _refreshRepo, _storage, _hasher, _uow);
 
         var result = await sut.DeleteProfileAsync(user.Id);
 
         result.IsSuccess.Should().BeTrue();
         user.IsDeleted.Should().BeTrue();
         user.IsActive.Should().BeFalse();
-        await refreshRepo.Received(1).RevokeAllForUserAsync(user.Id, Arg.Any<CancellationToken>());
-        await uow.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _refreshRepo.Received(1).RevokeAllForUserAsync(user.Id, Arg.Any<CancellationToken>());
+        await _uow.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task CreateAddressAsync_WhenFirstAddress_ShouldAutomaticallyBeDefault()
     {
-        var addrRepo = Substitute.For<IAddressRepository>();
-        var uow = Substitute.For<IUnitOfWork>();
         var userId = Guid.NewGuid();
-        addrRepo.GetByUserIdAsync(userId, Arg.Any<CancellationToken>()).Returns(Array.Empty<UserAddress>());
+        _addrRepo.GetByUserIdAsync(userId, Arg.Any<CancellationToken>()).Returns(Array.Empty<UserAddress>());
 
-        var sut = new AddressService(addrRepo, uow);
+        var sut = new AddressService(_addrRepo, _uow);
 
         var result = await sut.CreateAsync(
             userId,
@@ -53,24 +119,38 @@ public sealed class ProfileAndAddressServiceTests
     }
 
     [Fact]
+    public async Task SetDefaultAddressAsync_ShouldSwitchDefaultToTarget()
+    {
+        var userId = Guid.NewGuid();
+        var addr1 = UserAddress.Create(userId, "Addr 1", 31.2, 29.9, "B1", "1", "1", "S1", null, true);
+        var addr2 = UserAddress.Create(userId, "Addr 2", 31.3, 29.8, "B2", "2", "2", "S2", null, false);
+        _addrRepo.GetByUserIdAsync(userId, Arg.Any<CancellationToken>()).Returns(new[] { addr1, addr2 });
+
+        var sut = new AddressService(_addrRepo, _uow);
+
+        var result = await sut.SetDefaultAsync(userId, addr2.Id);
+
+        result.IsSuccess.Should().BeTrue();
+        addr1.IsDefault.Should().BeFalse();
+        addr2.IsDefault.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task DeleteAddressAsync_WhenDeletingDefault_ShouldPromoteNextAddress()
     {
-        var addrRepo = Substitute.For<IAddressRepository>();
-        var uow = Substitute.For<IUnitOfWork>();
         var userId = Guid.NewGuid();
-
         var first = UserAddress.Create(userId, "Addr 1", 31.2, 29.9, "B1", "1", "1", "S1", null, true);
         var second = UserAddress.Create(userId, "Addr 2", 31.3, 29.8, "B2", "2", "2", "S2", null, false);
 
-        addrRepo.GetByIdAsync(first.Id, userId, Arg.Any<CancellationToken>()).Returns(first);
-        addrRepo.GetByUserIdAsync(userId, Arg.Any<CancellationToken>()).Returns(new[] { first, second });
+        _addrRepo.GetByIdAsync(first.Id, userId, Arg.Any<CancellationToken>()).Returns(first);
+        _addrRepo.GetByUserIdAsync(userId, Arg.Any<CancellationToken>()).Returns(new[] { first, second });
 
-        var sut = new AddressService(addrRepo, uow);
+        var sut = new AddressService(_addrRepo, _uow);
 
         var result = await sut.DeleteAsync(userId, first.Id);
 
         result.IsSuccess.Should().BeTrue();
-        addrRepo.Received(1).Remove(first);
+        _addrRepo.Received(1).Remove(first);
         second.IsDefault.Should().BeTrue();
     }
 }

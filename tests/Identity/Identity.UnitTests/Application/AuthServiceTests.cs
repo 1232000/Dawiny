@@ -49,6 +49,19 @@ public sealed class AuthServiceTests
     }
 
     [Fact]
+    public async Task RegisterAsync_WhenPhoneAlreadyExists_ShouldReturnConflict()
+    {
+        _userRepo.ExistsByEmailAsync("sara@dawiny.com", Arg.Any<CancellationToken>()).Returns(false);
+        _userRepo.ExistsByPhoneAsync("+201012345678", Arg.Any<CancellationToken>()).Returns(true);
+
+        var result = await _sut.RegisterAsync(new RegisterRequest("Sara", "sara@dawiny.com", "+201012345678", "Password@123", "Password@123"));
+
+        result.IsFailure.Should().BeTrue();
+        result.Error.Code.Should().Be("Auth.PhoneExists");
+        result.Error.StatusCode.Should().Be(409);
+    }
+
+    [Fact]
     public async Task RegisterAsync_WhenValid_ShouldCreateUserAndIssueTokens()
     {
         _userRepo.ExistsByEmailAsync("sara@dawiny.com", Arg.Any<CancellationToken>()).Returns(false);
@@ -74,6 +87,59 @@ public sealed class AuthServiceTests
 
         result.IsFailure.Should().BeTrue();
         result.Error.StatusCode.Should().Be(401);
+    }
+
+    [Fact]
+    public async Task ForgotPasswordAsync_WhenUserDoesNotExist_ShouldStillSucceedWithoutSendingOtp()
+    {
+        _userRepo.GetByEmailAsync("unknown@dawiny.com", Arg.Any<CancellationToken>()).Returns((User?)null);
+
+        var result = await _sut.ForgotPasswordAsync(new ForgotPasswordRequest("unknown@dawiny.com"));
+
+        result.IsSuccess.Should().BeTrue();
+        await _otpService.DidNotReceive().SendOtpAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ResendOtpAsync_WhenUserActive_ShouldSaveAndSendNewOtp()
+    {
+        var user = User.Create("Sara", "sara@dawiny.com", null, "hash");
+        _userRepo.GetByEmailAsync("sara@dawiny.com", Arg.Any<CancellationToken>()).Returns(user);
+        _otpService.GenerateCode().Returns("112233");
+        _otpService.Hash("112233").Returns("CODEHASH");
+
+        var result = await _sut.ResendOtpAsync(new ResendOtpRequest("sara@dawiny.com"));
+
+        result.IsSuccess.Should().BeTrue();
+        await _otpRepo.Received(1).AddAsync(Arg.Is<OtpVerification>(o => o.CodeHash == "CODEHASH"), Arg.Any<CancellationToken>());
+        await _otpService.Received(1).SendOtpAsync("sara@dawiny.com", "112233", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task VerifyOtpAsync_WhenExpired_ShouldReturnValidationError()
+    {
+        var otp = OtpVerification.Create(Guid.NewGuid(), "sara@dawiny.com", "HASH", OtpPurpose.ResetPassword, DateTime.UtcNow.AddMinutes(-1));
+        _otpRepo.GetLatestActiveAsync("sara@dawiny.com", OtpPurpose.ResetPassword, Arg.Any<CancellationToken>()).Returns(otp);
+
+        var result = await _sut.VerifyOtpAsync(new VerifyOtpRequest("sara@dawiny.com", "123456"));
+
+        result.IsFailure.Should().BeTrue();
+        result.Error.Code.Should().Be("Auth.OtpInvalid");
+    }
+
+    [Fact]
+    public async Task VerifyOtpAsync_WhenWrongCode_ShouldIncrementAttempts()
+    {
+        var otp = OtpVerification.Create(Guid.NewGuid(), "sara@dawiny.com", "CORRECT_HASH", OtpPurpose.ResetPassword, DateTime.UtcNow.AddMinutes(5));
+        _otpRepo.GetLatestActiveAsync("sara@dawiny.com", OtpPurpose.ResetPassword, Arg.Any<CancellationToken>()).Returns(otp);
+        _otpService.Hash("000000").Returns("WRONG_HASH");
+
+        var result = await _sut.VerifyOtpAsync(new VerifyOtpRequest("sara@dawiny.com", "000000"));
+
+        result.IsFailure.Should().BeTrue();
+        result.Error.Code.Should().Be("Auth.OtpIncorrect");
+        otp.AttemptsCount.Should().Be(1);
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -109,5 +175,45 @@ public sealed class AuthServiceTests
         user.PasswordHash.Should().Be("new-hash");
         otp.IsUsed.Should().BeTrue();
         await _refreshRepo.Received(1).RevokeAllForUserAsync(user.Id, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task GoogleLoginAsync_WhenTokenInvalid_ShouldReturnUnauthorized()
+    {
+        _googleAuth.ValidateIdTokenAsync("bad-token", Arg.Any<CancellationToken>()).Returns((GoogleUserInfo?)null);
+
+        var result = await _sut.GoogleLoginAsync(new GoogleLoginRequest("bad-token"));
+
+        result.IsFailure.Should().BeTrue();
+        result.Error.Code.Should().Be("Auth.GoogleFailed");
+        result.Error.StatusCode.Should().Be(401);
+    }
+
+    [Fact]
+    public async Task GoogleLoginAsync_WhenNewUser_ShouldCreateUserAndIssueTokens()
+    {
+        var googleInfo = new GoogleUserInfo("g-123", "guser@dawiny.com", "Google User", "https://img/a.png");
+        _googleAuth.ValidateIdTokenAsync("valid-token", Arg.Any<CancellationToken>()).Returns(googleInfo);
+
+        var result = await _sut.GoogleLoginAsync(new GoogleLoginRequest("valid-token"));
+
+        result.IsSuccess.Should().BeTrue();
+        await _userRepo.Received(1).AddAsync(Arg.Is<User>(u => u.GoogleId == "g-123" && u.Email == "guser@dawiny.com"), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task GoogleLoginAsync_WhenExistingUserWithoutGoogleId_ShouldLinkAccount()
+    {
+        var user = User.Create("Sara", "sara@dawiny.com", null, "hash");
+        var googleInfo = new GoogleUserInfo("g-456", "sara@dawiny.com", "Sara", null);
+
+        _googleAuth.ValidateIdTokenAsync("valid-token", Arg.Any<CancellationToken>()).Returns(googleInfo);
+        _userRepo.GetByGoogleIdAsync("g-456", Arg.Any<CancellationToken>()).Returns((User?)null);
+        _userRepo.GetByEmailAsync("sara@dawiny.com", Arg.Any<CancellationToken>()).Returns(user);
+
+        var result = await _sut.GoogleLoginAsync(new GoogleLoginRequest("valid-token"));
+
+        result.IsSuccess.Should().BeTrue();
+        user.GoogleId.Should().Be("g-456");
     }
 }

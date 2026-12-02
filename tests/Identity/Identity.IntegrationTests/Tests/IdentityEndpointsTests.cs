@@ -21,6 +21,24 @@ public sealed class IdentityEndpointsTests : IClassFixture<IdentityApiFactory>
         _client = factory.CreateClient();
     }
 
+    private async Task<AuthResponse> RegisterUserAsync(string? phone = null, string password = "Password@123")
+    {
+        var email = $"user_{Guid.NewGuid():N}@dawiny.com";
+        var res = await _client.PostAsJsonAsync("/api/v1/auth/register",
+            new RegisterRequest("Sara Ahmed", email, phone, password, password));
+        res.StatusCode.Should().Be(HttpStatusCode.OK);
+        return (await res.Content.ReadFromJsonAsync<AuthResponse>())!;
+    }
+
+    private Task<HttpResponseMessage> SendAuthedAsync(HttpMethod method, string url, string token, object? body = null)
+    {
+        var req = new HttpRequestMessage(method, url);
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        if (body is not null)
+            req.Content = JsonContent.Create(body);
+        return _client.SendAsync(req);
+    }
+
     [Fact]
     public async Task HealthCheck_ShouldReturnHealthy()
     {
@@ -36,93 +54,60 @@ public sealed class IdentityEndpointsTests : IClassFixture<IdentityApiFactory>
     }
 
     [Fact]
-    public async Task Register_Login_And_GetProfile_ShouldSucceed()
+    public async Task Register_LoginByEmailAndPhone_And_GetProfile_ShouldSucceed()
     {
-        var email = $"user_{Guid.NewGuid():N}@dawiny.com";
-        var registerRes = await _client.PostAsJsonAsync("/api/v1/auth/register",
-            new RegisterRequest("Sara Ahmed", email, null, "Password@123", "Password@123"));
+        var phone = $"+2010{Random.Shared.Next(10000000, 99999999)}";
+        var auth = await RegisterUserAsync(phone: phone);
 
-        registerRes.StatusCode.Should().Be(HttpStatusCode.OK);
-        var auth = await registerRes.Content.ReadFromJsonAsync<AuthResponse>();
-        auth.Should().NotBeNull();
-        auth!.AccessToken.Should().NotBeNullOrWhiteSpace();
+        var emailLogin = await _client.PostAsJsonAsync("/api/v1/auth/login",
+            new LoginRequest(auth.User.Email, "Password@123"));
+        emailLogin.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        var loginRes = await _client.PostAsJsonAsync("/api/v1/auth/login",
-            new LoginRequest(email, "Password@123"));
-        loginRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        var phoneLogin = await _client.PostAsJsonAsync("/api/v1/auth/login",
+            new LoginRequest(phone, "Password@123"));
+        phoneLogin.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        using var profileReq = new HttpRequestMessage(HttpMethod.Get, "/api/v1/profile");
-        profileReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
-        var profileRes = await _client.SendAsync(profileReq);
-
+        var profileRes = await SendAuthedAsync(HttpMethod.Get, "/api/v1/profile", auth.AccessToken);
         profileRes.StatusCode.Should().Be(HttpStatusCode.OK);
         var profile = await profileRes.Content.ReadFromJsonAsync<ProfileDto>();
-        profile!.Email.Should().Be(email);
+        profile!.Email.Should().Be(auth.User.Email);
+        profile.PhoneNumber.Should().Be(phone);
     }
 
     [Fact]
-    public async Task DeleteAccount_Then_ReRegisterSameEmail_ShouldCreateIndependentNewAccount()
+    public async Task GoogleLogin_ValidAndInvalidTokens_ShouldReturnExpectedResults()
     {
-        var email = $"rejoin_{Guid.NewGuid():N}@dawiny.com";
+        var invalidRes = await _client.PostAsJsonAsync("/api/v1/auth/google",
+            new GoogleLoginRequest("invalid-token"));
+        invalidRes.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
-        // 1. Register first account
-        var reg1 = await _client.PostAsJsonAsync("/api/v1/auth/register",
-            new RegisterRequest("First Account", email, "+201111111111", "Password@123", "Password@123"));
-        reg1.StatusCode.Should().Be(HttpStatusCode.OK);
-        var auth1 = (await reg1.Content.ReadFromJsonAsync<AuthResponse>())!;
-
-        // 2. Add an address to first account
-        using (var addAddr = new HttpRequestMessage(HttpMethod.Post, "/api/v1/addresses"))
-        {
-            addAddr.Headers.Authorization = new AuthenticationHeaderValue("Bearer", auth1.AccessToken);
-            addAddr.Content = JsonContent.Create(new CreateAddressRequest(
-                "123 Alexandria", 31.2, 29.9, "B1", "1", "2", "Teseen", null, true));
-            var addrRes = await _client.SendAsync(addAddr);
-            addrRes.StatusCode.Should().Be(HttpStatusCode.Created);
-        }
-
-        // 3. Soft-delete first account
-        using (var delReq = new HttpRequestMessage(HttpMethod.Delete, "/api/v1/profile"))
-        {
-            delReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", auth1.AccessToken);
-            var delRes = await _client.SendAsync(delReq);
-            delRes.StatusCode.Should().Be(HttpStatusCode.NoContent);
-        }
-
-        // 4. Old credentials cannot log in and old token sees NotFound
-        var loginOld = await _client.PostAsJsonAsync("/api/v1/auth/login",
-            new LoginRequest(email, "Password@123"));
-        loginOld.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-
-        // 5. Re-register with the exact same email & phone
-        var reg2 = await _client.PostAsJsonAsync("/api/v1/auth/register",
-            new RegisterRequest("Fresh Account", email, "+201111111111", "Password@123", "Password@123"));
-        reg2.StatusCode.Should().Be(HttpStatusCode.OK);
-        var auth2 = (await reg2.Content.ReadFromJsonAsync<AuthResponse>())!;
-
-        auth2.User.Id.Should().NotBe(auth1.User.Id);
-
-        // 6. New account has no addresses from deleted account
-        using var getAddr = new HttpRequestMessage(HttpMethod.Get, "/api/v1/addresses");
-        getAddr.Headers.Authorization = new AuthenticationHeaderValue("Bearer", auth2.AccessToken);
-        var listRes = await _client.SendAsync(getAddr);
-        listRes.StatusCode.Should().Be(HttpStatusCode.OK);
-        var addresses = await listRes.Content.ReadFromJsonAsync<List<AddressDto>>();
-        addresses.Should().BeEmpty();
+        var validRes = await _client.PostAsJsonAsync("/api/v1/auth/google",
+            new GoogleLoginRequest("valid-google-token"));
+        validRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        var auth = (await validRes.Content.ReadFromJsonAsync<AuthResponse>())!;
+        auth.User.Email.Should().Be("google.user@dawiny.com");
     }
 
     [Fact]
-    public async Task ForgotPassword_VerifyOtp_ResetPassword_And_Login_ShouldSucceed()
+    public async Task ForgotPassword_ResendOtp_VerifyOtp_ResetPassword_ShouldSucceed()
     {
-        var email = $"otp_{Guid.NewGuid():N}@dawiny.com";
-        await _client.PostAsJsonAsync("/api/v1/auth/register",
-            new RegisterRequest("Otp User", email, null, "OldPass@123", "OldPass@123"));
+        var auth = await RegisterUserAsync();
 
-        var forgotRes = await _client.PostAsJsonAsync("/api/v1/auth/forgot-password", new ForgotPasswordRequest(email));
+        var forgotRes = await _client.PostAsJsonAsync("/api/v1/auth/forgot-password",
+            new ForgotPasswordRequest(auth.User.Email));
         forgotRes.StatusCode.Should().Be(HttpStatusCode.NoContent);
 
-        var code = _factory.FakeOtp.SentCodes[email];
-        var verifyRes = await _client.PostAsJsonAsync("/api/v1/auth/verify-otp", new VerifyOtpRequest(email, code));
+        var firstCode = _factory.FakeOtp.SentCodes[auth.User.Email];
+
+        var resendRes = await _client.PostAsJsonAsync("/api/v1/auth/resend-otp",
+            new ResendOtpRequest(auth.User.Email));
+        resendRes.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var latestCode = _factory.FakeOtp.SentCodes[auth.User.Email];
+        latestCode.Should().NotBe(firstCode);
+
+        var verifyRes = await _client.PostAsJsonAsync("/api/v1/auth/verify-otp",
+            new VerifyOtpRequest(auth.User.Email, latestCode));
         verifyRes.StatusCode.Should().Be(HttpStatusCode.OK);
         var verifyBody = (await verifyRes.Content.ReadFromJsonAsync<VerifyOtpResponse>())!;
 
@@ -130,17 +115,140 @@ public sealed class IdentityEndpointsTests : IClassFixture<IdentityApiFactory>
             new ResetPasswordRequest(verifyBody.ResetToken, "NewPass@123", "NewPass@123"));
         resetRes.StatusCode.Should().Be(HttpStatusCode.NoContent);
 
-        var loginNew = await _client.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(email, "NewPass@123"));
+        var loginNew = await _client.PostAsJsonAsync("/api/v1/auth/login",
+            new LoginRequest(auth.User.Email, "NewPass@123"));
         loginNew.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task UpdateProfile_ChangePassword_And_UploadAvatar_ShouldSucceed()
+    {
+        var auth = await RegisterUserAsync();
+        var newPhone = $"+2012{Random.Shared.Next(10000000, 99999999)}";
+
+        var updateRes = await SendAuthedAsync(
+            HttpMethod.Put,
+            "/api/v1/profile",
+            auth.AccessToken,
+            new UpdateProfileRequest("Sara Updated", newPhone));
+        updateRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        var updated = (await updateRes.Content.ReadFromJsonAsync<ProfileDto>())!;
+        updated.FullName.Should().Be("Sara Updated");
+        updated.PhoneNumber.Should().Be(newPhone);
+
+        var changePwRes = await SendAuthedAsync(
+            HttpMethod.Put,
+            "/api/v1/profile/change-password",
+            auth.AccessToken,
+            new ChangePasswordRequest("Password@123", "UpdatedPass@123", "UpdatedPass@123"));
+        changePwRes.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var loginUpdated = await _client.PostAsJsonAsync("/api/v1/auth/login",
+            new LoginRequest(auth.User.Email, "UpdatedPass@123"));
+        loginUpdated.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // Empty file returns 400
+        using (var emptyForm = new MultipartFormDataContent())
+        {
+            var emptyContent = new ByteArrayContent([]);
+            emptyForm.Add(emptyContent, "file", "empty.png");
+            using var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/profile/avatar");
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+            req.Content = emptyForm;
+            var emptyRes = await _client.SendAsync(req);
+            emptyRes.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        }
+
+        // Valid avatar file returns URL
+        using var form = new MultipartFormDataContent();
+        var fileContent = new ByteArrayContent([137, 80, 78, 71, 13, 10, 26, 10]);
+        form.Add(fileContent, "file", "avatar.png");
+        using var avatarReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/profile/avatar");
+        avatarReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+        avatarReq.Content = form;
+        var avatarRes = await _client.SendAsync(avatarReq);
+        avatarRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        var avatar = (await avatarRes.Content.ReadFromJsonAsync<AvatarResponse>())!;
+        avatar.AvatarUrl.Should().StartWith($"/avatars/{auth.User.Id}/");
+    }
+
+    [Fact]
+    public async Task Addresses_FullCrud_DefaultSwitching_And_SoftDelete_ShouldSucceed()
+    {
+        var auth = await RegisterUserAsync();
+
+        var create1Res = await SendAuthedAsync(HttpMethod.Post, "/api/v1/addresses", auth.AccessToken,
+            new CreateAddressRequest("Addr 1", 31.2, 29.9, "B1", "1", "10", "Street 1", null, true));
+        create1Res.StatusCode.Should().Be(HttpStatusCode.Created);
+        var addr1 = (await create1Res.Content.ReadFromJsonAsync<AddressDto>())!;
+
+        var create2Res = await SendAuthedAsync(HttpMethod.Post, "/api/v1/addresses", auth.AccessToken,
+            new CreateAddressRequest("Addr 2", 31.3, 29.8, "B2", "2", "20", "Street 2", "Gate 2", false));
+        create2Res.StatusCode.Should().Be(HttpStatusCode.Created);
+        var addr2 = (await create2Res.Content.ReadFromJsonAsync<AddressDto>())!;
+
+        var defaultRes = await SendAuthedAsync(HttpMethod.Get, "/api/v1/addresses/default", auth.AccessToken);
+        defaultRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await defaultRes.Content.ReadFromJsonAsync<AddressDto>())!.Id.Should().Be(addr1.Id);
+
+        var getByIdRes = await SendAuthedAsync(HttpMethod.Get, $"/api/v1/addresses/{addr2.Id}", auth.AccessToken);
+        getByIdRes.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var updateRes = await SendAuthedAsync(HttpMethod.Put, $"/api/v1/addresses/{addr2.Id}", auth.AccessToken,
+            new UpdateAddressRequest("Addr 2 Updated", 31.4, 29.7, "B2-New", "3", "30", "Street 2", "Updated"));
+        updateRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await updateRes.Content.ReadFromJsonAsync<AddressDto>())!.FormattedAddress.Should().Be("Addr 2 Updated");
+
+        var setDefaultRes = await SendAuthedAsync(HttpMethod.Patch, $"/api/v1/addresses/{addr2.Id}/default", auth.AccessToken);
+        setDefaultRes.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var newDefaultRes = await SendAuthedAsync(HttpMethod.Get, "/api/v1/addresses/default", auth.AccessToken);
+        (await newDefaultRes.Content.ReadFromJsonAsync<AddressDto>())!.Id.Should().Be(addr2.Id);
+
+        var deleteRes = await SendAuthedAsync(HttpMethod.Delete, $"/api/v1/addresses/{addr2.Id}", auth.AccessToken);
+        deleteRes.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var deletedLookup = await SendAuthedAsync(HttpMethod.Get, $"/api/v1/addresses/{addr2.Id}", auth.AccessToken);
+        deletedLookup.StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        var promotedDefault = await SendAuthedAsync(HttpMethod.Get, "/api/v1/addresses/default", auth.AccessToken);
+        (await promotedDefault.Content.ReadFromJsonAsync<AddressDto>())!.Id.Should().Be(addr1.Id);
+    }
+
+    [Fact]
+    public async Task DeleteAccount_Then_ReRegisterSameEmail_ShouldCreateIndependentNewAccount()
+    {
+        var phone = $"+2015{Random.Shared.Next(10000000, 99999999)}";
+        var auth1 = await RegisterUserAsync(phone: phone);
+
+        var addrRes = await SendAuthedAsync(HttpMethod.Post, "/api/v1/addresses", auth1.AccessToken,
+            new CreateAddressRequest("123 Alexandria", 31.2, 29.9, "B1", "1", "2", "Teseen", null, true));
+        addrRes.StatusCode.Should().Be(HttpStatusCode.Created);
+
+        var delRes = await SendAuthedAsync(HttpMethod.Delete, "/api/v1/profile", auth1.AccessToken);
+        delRes.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var loginOld = await _client.PostAsJsonAsync("/api/v1/auth/login",
+            new LoginRequest(auth1.User.Email, "Password@123"));
+        loginOld.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        var reg2 = await _client.PostAsJsonAsync("/api/v1/auth/register",
+            new RegisterRequest("Fresh Account", auth1.User.Email, phone, "Password@123", "Password@123"));
+        reg2.StatusCode.Should().Be(HttpStatusCode.OK);
+        var auth2 = (await reg2.Content.ReadFromJsonAsync<AuthResponse>())!;
+
+        auth2.User.Id.Should().NotBe(auth1.User.Id);
+
+        var listRes = await SendAuthedAsync(HttpMethod.Get, "/api/v1/addresses", auth2.AccessToken);
+        listRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        var addresses = await listRes.Content.ReadFromJsonAsync<List<AddressDto>>();
+        addresses.Should().BeEmpty();
     }
 
     [Fact]
     public async Task RefreshToken_And_Logout_ShouldRotateAndRevokeTokens()
     {
-        var email = $"rt_{Guid.NewGuid():N}@dawiny.com";
-        var regRes = await _client.PostAsJsonAsync("/api/v1/auth/register",
-            new RegisterRequest("RT User", email, null, "Password@123", "Password@123"));
-        var auth1 = (await regRes.Content.ReadFromJsonAsync<AuthResponse>())!;
+        var auth1 = await RegisterUserAsync();
 
         var refreshRes = await _client.PostAsJsonAsync("/api/v1/auth/refresh-token",
             new RefreshTokenRequest(auth1.RefreshToken));
@@ -148,16 +256,12 @@ public sealed class IdentityEndpointsTests : IClassFixture<IdentityApiFactory>
         var auth2 = (await refreshRes.Content.ReadFromJsonAsync<AuthResponse>())!;
         auth2.RefreshToken.Should().NotBe(auth1.RefreshToken);
 
-        // Old rotated token is now invalid
         var replayOld = await _client.PostAsJsonAsync("/api/v1/auth/refresh-token",
             new RefreshTokenRequest(auth1.RefreshToken));
         replayOld.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
-        // Logout revokes active refresh token
-        using var logoutReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/logout");
-        logoutReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", auth2.AccessToken);
-        logoutReq.Content = JsonContent.Create(new LogoutRequest(auth2.RefreshToken));
-        var logoutRes = await _client.SendAsync(logoutReq);
+        var logoutRes = await SendAuthedAsync(HttpMethod.Post, "/api/v1/auth/logout",
+            auth2.AccessToken, new LogoutRequest(auth2.RefreshToken));
         logoutRes.StatusCode.Should().Be(HttpStatusCode.NoContent);
 
         var afterLogout = await _client.PostAsJsonAsync("/api/v1/auth/refresh-token",

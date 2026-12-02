@@ -16,8 +16,9 @@ namespace Identity.IntegrationTests.Infrastructure;
 public sealed class FakeOtpService : IOtpService
 {
     public ConcurrentDictionary<string, string> SentCodes { get; } = new(StringComparer.OrdinalIgnoreCase);
+    private int _counter = 100000;
 
-    public string GenerateCode() => "654321";
+    public string GenerateCode() => Interlocked.Increment(ref _counter).ToString();
 
     public string GenerateResetToken() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
@@ -28,6 +29,23 @@ public sealed class FakeOtpService : IOtpService
     {
         SentCodes[target] = code;
         return Task.CompletedTask;
+    }
+}
+
+public sealed class FakeGoogleAuthService : IGoogleAuthService
+{
+    public Task<GoogleUserInfo?> ValidateIdTokenAsync(string idToken, CancellationToken ct = default)
+    {
+        if (idToken == "valid-google-token")
+        {
+            return Task.FromResult<GoogleUserInfo?>(new GoogleUserInfo(
+                "google-sub-123",
+                "google.user@dawiny.com",
+                "Google Sara",
+                "https://example.com/avatar.png"));
+        }
+
+        return Task.FromResult<GoogleUserInfo?>(null);
     }
 }
 
@@ -50,6 +68,9 @@ public sealed class IdentityApiFactory : WebApplicationFactory<Program>, IAsyncL
 
             services.RemoveAll<IOtpService>();
             services.AddSingleton<IOtpService>(FakeOtp);
+
+            services.RemoveAll<IGoogleAuthService>();
+            services.AddSingleton<IGoogleAuthService, FakeGoogleAuthService>();
         });
     }
 
