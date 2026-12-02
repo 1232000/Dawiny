@@ -511,8 +511,7 @@
               "formdata": [
                 {
                   "key": "file",
-                  "type": "file",
-                  "src": ""
+                  "type": "file"
                 }
               ]
             },
