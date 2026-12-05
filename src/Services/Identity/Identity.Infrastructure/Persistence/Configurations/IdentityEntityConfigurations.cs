@@ -22,15 +22,15 @@ public sealed class UserConfiguration : IEntityTypeConfiguration<User>
 
         builder.HasIndex(x => x.Email)
             .IsUnique()
-            .HasFilter("[IsDeleted] = 0");
+            .HasFilter("\"IsDeleted\" = FALSE");
 
         builder.HasIndex(x => x.PhoneNumber)
             .IsUnique()
-            .HasFilter("[PhoneNumber] IS NOT NULL AND [IsDeleted] = 0");
+            .HasFilter("\"PhoneNumber\" IS NOT NULL AND \"IsDeleted\" = FALSE");
 
         builder.HasIndex(x => x.GoogleId)
             .IsUnique()
-            .HasFilter("[GoogleId] IS NOT NULL AND [IsDeleted] = 0");
+            .HasFilter("\"GoogleId\" IS NOT NULL AND \"IsDeleted\" = FALSE");
     }
 }
 
@@ -88,7 +88,7 @@ public sealed class OtpVerificationConfiguration : IEntityTypeConfiguration<OtpV
         builder.Property(x => x.ResetTokenHash).HasMaxLength(256);
 
         builder.HasIndex(x => new { x.Target, x.Purpose, x.CreatedAt });
-        builder.HasIndex(x => x.ResetTokenHash).HasFilter("[ResetTokenHash] IS NOT NULL");
+        builder.HasIndex(x => x.ResetTokenHash).HasFilter("\"ResetTokenHash\" IS NOT NULL");
 
         builder.HasOne(x => x.User)
             .WithMany(u => u.OtpVerifications)

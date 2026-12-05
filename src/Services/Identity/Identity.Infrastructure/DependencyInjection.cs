@@ -21,7 +21,7 @@ public static class DependencyInjection
         services.AddScoped<ICurrentUserService, HttpCurrentUserService>();
 
         services.AddDbContext<IdentityDbContext>(options =>
-            options.UseSqlServer(configuration.GetConnectionString("IdentityDb")));
+            options.UseNpgsql(configuration.GetConnectionString("IdentityDb")));
 
         services.AddScoped<IUnitOfWork>(sp => sp.GetRequiredService<IdentityDbContext>());
         services.AddScoped<IUserRepository, UserRepository>();
