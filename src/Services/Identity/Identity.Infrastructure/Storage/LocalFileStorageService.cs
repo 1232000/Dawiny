@@ -1,16 +1,20 @@
 using Identity.Application.Abstractions;
+using Microsoft.Extensions.Hosting;
 
 namespace Identity.Infrastructure.Storage;
 
-public sealed class LocalFileStorageService : IFileStorageService
+public sealed class LocalFileStorageService(IHostEnvironment? hostEnvironment = null) : IFileStorageService
 {
     private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".jpg", ".jpeg", ".png", ".webp"
     };
 
-    private static string AvatarsRoot => Path.GetFullPath(
-        Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "avatars"));
+    private string WebRootPath => Path.Combine(
+        hostEnvironment?.ContentRootPath ?? Directory.GetCurrentDirectory(),
+        "wwwroot");
+
+    private string AvatarsRoot => Path.GetFullPath(Path.Combine(WebRootPath, "avatars"));
 
     public async Task<string> SaveAvatarAsync(Guid userId, Stream content, string fileName, CancellationToken ct = default)
     {
@@ -36,7 +40,7 @@ public sealed class LocalFileStorageService : IFileStorageService
             return Task.CompletedTask;
 
         var relativePath = avatarUrl.TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
-        var fullPath = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", relativePath));
+        var fullPath = Path.GetFullPath(Path.Combine(WebRootPath, relativePath));
 
         if (fullPath.StartsWith(AvatarsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
             File.Exists(fullPath))
